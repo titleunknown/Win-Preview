@@ -67,7 +67,7 @@ Organized by the chapters of Apple's [Preview User Guide](https://support.apple.
 | Share | ✅ | Windows share sheet; unsaved markups are included. |
 | Print | ✅ | Windows print dialog with live preview; markups are printed. |
 | Save, Save As, close prompt | ✅ | Explicit save (Preview autosaves). Atomic writes. |
-| Undo and redo | ✅ | All markup and page edits. |
+| Undo and redo | ✅ | All markup and page edits, and form changes (see Known limitations for one exception). |
 | Revert to earlier versions | ⬜ | |
 | Duplicate, lock | ⬜ | |
 | Password-protect a PDF | ✅ | AES-256 via the bundled qpdf. Optional permissions password to restrict printing, copying and editing. Applied on save; opened protected PDFs keep their password when saved. Change or remove it from the More menu. |
@@ -79,7 +79,10 @@ Organized by the chapters of Apple's [Preview User Guide](https://support.apple.
 
 ## Known limitations
 
-- Helvetica, Times and Courier only cover Latin-1 characters; choose an installed font for other languages.
+- Helvetica, Times and Courier only cover Western European characters. A text box that needs more is saved in an
+  embedded Arial, Times New Roman or Courier New; for scripts those lack, such as Chinese, choose an installed font
+  that has them. Emoji may not appear in saved text boxes or form fields.
+- A first choice in a blank radio button group or dropdown can't be undone if it was made using only the keyboard.
 - Installed fonts are embedded whole, not subset, so each one adds its full file size (about 1 MB for most Latin
   fonts, far more for CJK fonts) to the saved PDF. Only TrueType-outline fonts whose license allows embedding are listed.
 - PDF thumbnails show page content without the markup overlay.

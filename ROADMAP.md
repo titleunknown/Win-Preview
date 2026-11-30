@@ -2,6 +2,14 @@
 
 Planned work, roughly in priority order. [FEATURES.md](FEATURES.md) tracks parity with macOS Preview.
 
+## Released in v0.7
+
+- PDF form fixes: Backspace and Enter work; dragging and double-clicking select text; each form change is its own
+  Undo step, so undoing a page change no longer discards what was typed after it
+- Text box fixes: the right-click menu works while editing; Polish, Greek, Cyrillic and similar text in Helvetica,
+  Times or Courier is saved with an embedded Windows font instead of coming out wrong
+- Text in an open sticky note is no longer lost when the window is closed
+
 ## Released in v0.6
 
 - Text boxes can use any installed font; the font is embedded in the saved PDF. The font list has a search field and
