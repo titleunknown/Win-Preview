@@ -191,7 +191,7 @@ internal static unsafe class PdfMarkupWriter
             var (tlx, tly) = quarter switch { 0 => (r.X1, r.Y2), 1 => (r.X1, r.Y1), 2 => (r.X2, r.Y1), _ => (r.X2, r.Y2) };
 
             const double pad = 2;
-            var newText = TextObjectFactory(doc, box.Font);
+            var newText = TextObjectFactory(doc, TextFonts.SavedFont(box.Font, box.Text));
             double lineHeight = box.FontSize * 1.2;
             double down = pad + box.FontSize * 0.9; // first baseline, measured down from the on-screen top
             foreach (var line in TextLayout.Wrap(box.Text, width - 2 * pad, s => MeasureText(newText, box.FontSize, s)))

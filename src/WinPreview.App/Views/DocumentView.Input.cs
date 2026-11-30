@@ -25,6 +25,8 @@ public sealed partial class DocumentView
     /// <summary>The tool the drag started with. The drag uses this, not <see cref="Tool"/>, which can change mid-drag.</summary>
     private Tool _dragTool;
     private Point _dragStartDip;
+    /// <summary>The text field last pressed, or null if that was another kind of field. Meaningful while <see cref="_formPage"/> is set.</summary>
+    private PdfTextField? _formTextField;
     /// <summary>Where the pointer last was (past the drag threshold); used when the drag ends without a release point.</summary>
     private Point _dragLastDip;
     private PointD _dragLastUser;
@@ -112,7 +114,10 @@ public sealed partial class DocumentView
                     ClearTextSelection();
                     _formPage = page;
                     FocusSurface();
-                    pdf.FormMouseDown(page, user, PdfModifiers());
+                    _session.PrepareFormPress(page, user);
+                    _formTextField = pdf.FormTextFieldAt(page, user);
+                    if (_formTextField != null) pdf.FormPressTextField(page, user, PdfModifiers());
+                    else pdf.FormMouseDown(page, user, PdfModifiers());
                     BeginDrag(pv, e, DragKind.Form);
                     return;
                 }
@@ -273,7 +278,7 @@ public sealed partial class DocumentView
                 SetCrop(pv, CropMath.Resize(_cropStart, _cropHandle, new PointD(dip.X, dip.Y), PageBoundsDip(pv), CropRatioFor(pv)));
                 break;
             case DragKind.Form when pdf != null:
-                pdf.FormMouseMove(_dragPage, user, PdfModifiers());
+                pdf.FormMouseMove(_dragPage, _formTextField?.Clamp(user) ?? user, PdfModifiers());
                 break;
             case DragKind.Alpha:
                 DragInstantAlpha(raw);
@@ -309,7 +314,6 @@ public sealed partial class DocumentView
     {
         var kind = _drag;
         _drag = DragKind.None;
-        RefreshHoverCursor(); // e.g. the closed hand shown while panning goes back to an open hand
         Log.Write($"end drag={kind} moved={_dragMoved} release={releaseDip}");
         if (_session == null || _dragPage >= _pages.Count) return;
         var pv = _pages[_dragPage];
@@ -345,7 +349,8 @@ public sealed partial class DocumentView
                 else SelectionChanged?.Invoke();
                 break;
             case DragKind.Form when _session.Pdf is { } pdf:
-                pdf.FormMouseUp(_dragPage, map.ToUser(dip), PdfModifiers());
+                var released = map.ToUser(dip);
+                pdf.FormMouseUp(_dragPage, _formTextField?.Clamp(released) ?? released, PdfModifiers());
                 break;
             case DragKind.Alpha:
                 EndInstantAlpha(apply: releaseDip.HasValue);
@@ -354,6 +359,10 @@ public sealed partial class DocumentView
         _liveStroke = null;
         _dragBefore = null;
         SetLivePreview(pv, null);
+        // E.g. the closed hand shown while panning goes back to an open hand. This must come after the switch: it
+        // tells a form field the pointer is where it was before the drag, and a field that hasn't had its mouse-up yet
+        // takes that as dragging back there, which drops the text the user just selected.
+        RefreshHoverCursor();
     }
 
     /// <summary>
@@ -523,6 +532,12 @@ public sealed partial class DocumentView
         var dip = e.GetPosition(pv);
         var user = pv.Mapping.ToUser(dip);
         var hit = MarkupHitTest.Find(_session.Pages[pv.Index].Markups, user, pv.Mapping.UserLength(5));
+        if (hit == null && _formPage == pv.Index && _session.Pdf is { } form && form.FormTextFieldAt(pv.Index, user) != null)
+        {
+            form.FormDoubleClick(pv.Index, user, PdfModifiers());
+            e.Handled = true;
+            return;
+        }
         if (hit is TextBoxMarkup tb)
         {
             BeginTextEdit(pv.Index, (TextBoxMarkup)tb.Clone(), isNew: false);
@@ -680,7 +695,8 @@ public sealed partial class DocumentView
     {
         if (_session == null || _editing != null) return;
         if (e.OriginalSource is TextBox or PasswordBox or AutoSuggestBox) return;
-        bool ctrl = IsDown(VirtualKey.Control);
+        // AltGr arrives as Ctrl+Alt and types characters (AltGr+A is a letter on a Polish keyboard), so it isn't Ctrl.
+        bool ctrl = IsDown(VirtualKey.Control) && !IsDown(VirtualKey.Menu);
 
         if (_formPage >= 0 && _session.Pdf is { } pdf)
         {
@@ -720,6 +736,8 @@ public sealed partial class DocumentView
                     return;
             }
             pdf.FormKeyDown(_formPage, (int)e.Key, PdfModifiers());
+            // Enter finishes a one-line field (PDFium has stored the value), so give the keyboard back to the window.
+            if (e.Key == VirtualKey.Enter && _formTextField is { IsMultiline: false }) KillFormFocus();
             // Typing keys arrive via CharacterReceived; swallow navigation keys so the scroller doesn't move.
             e.Handled = e.Key is VirtualKey.Left or VirtualKey.Right or VirtualKey.Up or VirtualKey.Down or VirtualKey.Home or VirtualKey.End
                 or VirtualKey.Back or VirtualKey.Delete or VirtualKey.Tab or VirtualKey.Enter or VirtualKey.PageUp or VirtualKey.PageDown
@@ -782,7 +800,8 @@ public sealed partial class DocumentView
     private void OnCharacterReceived(UIElement sender, CharacterReceivedRoutedEventArgs e)
     {
         if (_formPage < 0 || _editing != null || _session?.Pdf is not { } pdf) return;
-        if (e.Character <= 0x20) return; // control characters and space are handled as key presses
+        // Control characters and space are handled as key presses. (Ctrl+Backspace sends DEL, which isn't text.)
+        if (e.Character <= 0x20 || e.Character == 0x7F) return;
         pdf.FormChar(_formPage, e.Character, PdfModifiers());
         e.Handled = true;
     }
