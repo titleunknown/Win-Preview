@@ -1,4 +1,5 @@
 using System.Text;
+using WinPreview.Core.Markup;
 using WinPreview.Core.Pdf;
 using static WinPreview.Core.Pdf.PdfiumNative;
 
@@ -141,6 +142,92 @@ public unsafe class PdfDocumentTests
         Assert.Contains("Ada Lovelace", Encoding.Latin1.GetString(saved));
         using var reopened = PdfDocument.Open(saved);
         Assert.True(reopened.HasForm);
+    }
+
+    /// <summary>A document with the one-line form field focused and holding <paramref name="text"/>.</summary>
+    private static PdfDocument TypedForm(string text)
+    {
+        var doc = PdfDocument.Open(TestPdfs.FormPdf());
+        var inField = new PointD(150, 710);
+        doc.FormMouseDown(0, inField, 0);
+        doc.FormMouseUp(0, inField, 0);
+        foreach (char c in text) doc.FormChar(0, c, 0);
+        return doc;
+    }
+
+    private static string FieldText(PdfDocument doc)
+    {
+        doc.FormSelectAll(0);
+        return doc.FormSelectedText(0);
+    }
+
+    [Fact]
+    public void Backspace_and_delete_keys_edit_a_form_field()
+    {
+        using var doc = TypedForm("Hello");
+        doc.FormKeyDown(0, 0x08, 0); // Backspace
+        Assert.Equal("Hell", FieldText(doc));
+        doc.FormKeyDown(0, 0x23, 0); // End
+        doc.FormKeyDown(0, 0x08, 2); // Ctrl+Backspace
+        doc.FormKeyDown(0, 0x24, 0); // Home
+        doc.FormKeyDown(0, 0x2E, 0); // Delete
+        Assert.Equal("el", FieldText(doc));
+        doc.FormKeyDown(0, 0x08, 0); // Backspace removes a selection
+        Assert.Equal("", FieldText(doc));
+    }
+
+    [Theory]
+    [InlineData(135, 710)] // inside the field
+    [InlineData(400, 760)] // past its end, outside it
+    [InlineData(400, 719.8)] // along its top border
+    public void Dragging_selects_form_text_even_on_an_unfocused_field(double toX, double toY)
+    {
+        using var doc = TypedForm("abc");
+        doc.FormKillFocus();
+        var from = new PointD(101, 710);
+        var field = doc.FormTextFieldAt(0, from)!;
+        Assert.False(field.IsMultiline);
+        doc.FormPressTextField(0, from, 0);
+        var to = field.Clamp(new PointD(toX, toY));
+        doc.FormMouseMove(0, to, 0);
+        doc.FormMouseUp(0, to, 0);
+        Assert.Equal("abc", doc.FormSelectedText(0));
+    }
+
+    [Fact]
+    public void Only_text_fields_are_reported_as_text_fields()
+    {
+        using var doc = PdfDocument.Open(TestPdfs.FormPdf());
+        Assert.Null(doc.FormTextFieldAt(0, new PointD(500, 100)));
+    }
+
+    [Theory]
+    [InlineData(TextFonts.Helvetica, "zażółć gęślą", "Arial")]
+    [InlineData(TextFonts.Times, "Привет", "Times New Roman")]
+    [InlineData(TextFonts.Courier, "αβγδ", "Courier New")]
+    [InlineData(TextFonts.Helvetica, "café “quotes” — €\nsecond line", TextFonts.Helvetica)]
+    [InlineData("Verdana", "αβγδ", "Verdana")]
+    public void Text_outside_the_standard_fonts_is_saved_in_a_font_that_has_it(string font, string text, string expected) =>
+        Assert.Equal(expected, TextFonts.SavedFont(font, text));
+
+    [Fact]
+    public void Non_Western_text_in_a_standard_font_stays_readable_in_the_saved_pdf()
+    {
+        // Rendering the saved file without reading its markups back shows what other PDF viewers show.
+        static byte[] SavedPage(string text)
+        {
+            using var doc = PdfDocument.CreateEmpty();
+            doc.InsertBlankPage(0);
+            using var ms = new MemoryStream();
+            doc.Save(ms, new Dictionary<int, IReadOnlyList<MarkupItem>>
+            {
+                [0] = [new TextBoxMarkup { Rect = new(50, 600, 450, 700), Text = text, FontSize = 24 }],
+            });
+            using var saved = PdfDocument.Open(ms.ToArray());
+            return saved.Render(0, 612, 792);
+        }
+        // With the bug, every such letter came out as the same "ÿ", so these two pages were identical.
+        Assert.NotEqual(SavedPage("αβγδ"), SavedPage("Прив"));
     }
 
     [Fact]

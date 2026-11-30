@@ -19,6 +19,7 @@ public sealed partial class PageView : Grid
 {
     private readonly Image _image = new() { Stretch = Stretch.Fill };
     private int _renderGeneration;
+    private int _contentVersion;
 
     public Canvas HitLayer { get; } = new() { IsHitTestVisible = false };
     public Canvas SelectionLayer { get; } = new() { IsHitTestVisible = false };
@@ -88,6 +89,7 @@ public sealed partial class PageView : Grid
     public async Task RenderAsync(DocumentSession session, double rasterScale)
     {
         int gen = ++_renderGeneration;
+        int version = _contentVersion;
         double s = DesiredPixelScale(rasterScale);
         int w = Math.Max(1, (int)Math.Round(Geometry.Width * s)), h = Math.Max(1, (int)Math.Round(Geometry.Height * s));
         IsRendering = true;
@@ -101,7 +103,8 @@ public sealed partial class PageView : Grid
                 await stream.WriteAsync(px.AsMemory(0, Math.Min(px.Length, pw * ph * 4)));
             wb.Invalidate();
             _image.Source = wb;
-            RenderedScale = s;
+            // If the content changed while this was rendering, show it anyway and leave the page due for another pass.
+            RenderedScale = version == _contentVersion ? s : 0;
         }
         finally
         {
@@ -109,18 +112,23 @@ public sealed partial class PageView : Grid
         }
     }
 
-    /// <summary>Forces a re-render on the next pass (content changed).</summary>
+    /// <summary>
+    /// Forces a re-render on the next pass (content changed). A render already running is not thrown away: while the
+    /// user drags to select text in a form field, the content changes faster than a page renders, and discarding each
+    /// stale frame would keep the highlight from appearing until the pointer stopped.
+    /// </summary>
     public void Invalidate()
     {
         RenderedScale = 0;
-        _renderGeneration++;
-        IsRendering = false;
+        _contentVersion++;
     }
 
     public void ReleaseBitmap()
     {
         _image.Source = null;
-        Invalidate();
+        RenderedScale = 0;
+        _renderGeneration++; // drop any render in flight
+        IsRendering = false;
     }
 
     public void ShowRects(Canvas layer, IEnumerable<RectD> userRects, Brush fill)

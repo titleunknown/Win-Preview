@@ -55,6 +55,7 @@ public sealed class DocumentSession : IDisposable
         Pages = pages;
         AttachPdf(pdf);
         ResetGeometry();
+        Undo.Changed += () => _beforeBlankChoice = null; // the copy is only good until the next change
     }
 
     // ---------------- Opening ----------------
@@ -115,17 +116,52 @@ public sealed class DocumentSession : IDisposable
         {
             Pdf.FormInvalidated -= OnFormInvalidated;
             Pdf.FormChanged -= OnFormChanged;
+            Pdf.FormEdited -= OnFormEdited;
         }
         Pdf = pdf;
         if (pdf != null)
         {
             pdf.FormInvalidated += OnFormInvalidated;
             pdf.FormChanged += OnFormChanged;
+            pdf.FormEdited += OnFormEdited;
         }
     }
 
     private void OnFormInvalidated(int page) => PageContentChanged?.Invoke(page);
     private void OnFormChanged() => MarkDirty();
+
+    // ---------------- Form edit history ----------------
+    //
+    // Every form change is its own undo step. Without that, undoing an earlier page operation, which restores a
+    // snapshot of the whole document, would silently take back whatever had been typed into the form since.
+
+    private Snapshot? _beforeBlankChoice;
+
+    /// <summary>
+    /// Call before the user presses on a form field. A blank radio button group or dropdown can't be made blank again
+    /// by writing to it, so a copy of the document is kept for undoing the first choice.
+    /// </summary>
+    public void PrepareFormPress(int page, PointD user)
+    {
+        if (Pdf?.IsBlankChoiceAt(page, user) != true) return;
+        var snapshot = TakeSnapshot(); // first stores whatever another field still holds, as its own undo step
+        _beforeBlankChoice = snapshot;
+    }
+
+    private void OnFormEdited(PdfFormEdit edit)
+    {
+        Action undo;
+        if (PdfDocument.CanRestoreForm(edit.Before)) undo = () => RestoreForm(edit.Before);
+        else if (_beforeBlankChoice is { } snapshot) undo = () => Restore(snapshot);
+        else return; // a blank choice reached without a click (Tab, then the keyboard); it can't be undone
+        Undo.Push("Form Entry", undo, () => RestoreForm(edit.After));
+    }
+
+    private void RestoreForm(IReadOnlyList<PdfFormFieldState> states)
+    {
+        Pdf?.RestoreFormFields(states);
+        MarkDirty();
+    }
 
     // ---------------- Geometry & rendering ----------------
 

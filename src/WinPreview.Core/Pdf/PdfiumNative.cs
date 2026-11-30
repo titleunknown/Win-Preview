@@ -253,7 +253,9 @@ internal static unsafe partial class PdfiumNative
         public fixed long Reserved[24];
     }
 
-    public const int FPDF_FORMFIELD_UNKNOWN = 0;
+    public const int FPDF_FORMFIELD_UNKNOWN = 0, FPDF_FORMFIELD_CHECKBOX = 2, FPDF_FORMFIELD_RADIOBUTTON = 3,
+        FPDF_FORMFIELD_COMBOBOX = 4, FPDF_FORMFIELD_LISTBOX = 5, FPDF_FORMFIELD_TEXTFIELD = 6;
+    public const int FPDF_FORMFLAG_TEXT_MULTILINE = 1 << 12, FPDF_FORMFLAG_CHOICE_EDIT = 1 << 18;
     public const int FWL_EVENTFLAG_ShiftKey = 1 << 0, FWL_EVENTFLAG_ControlKey = 1 << 1, FWL_EVENTFLAG_AltKey = 1 << 2;
 
     [LibraryImport(Lib)] public static partial nint FPDFDOC_InitFormFillEnvironment(nint doc, FPDF_FORMFILLINFO* info);
@@ -268,6 +270,16 @@ internal static unsafe partial class PdfiumNative
     [LibraryImport(Lib)] public static partial int FORM_OnMouseMove(nint form, nint page, int modifier, double x, double y);
     [LibraryImport(Lib)] public static partial int FORM_OnLButtonDown(nint form, nint page, int modifier, double x, double y);
     [LibraryImport(Lib)] public static partial int FORM_OnLButtonUp(nint form, nint page, int modifier, double x, double y);
+    [LibraryImport(Lib)] public static partial nint FPDFAnnot_GetFormFieldAtPoint(nint form, nint page, FS_POINTF* point);
+    [LibraryImport(Lib)] public static partial int FPDFAnnot_GetFormFieldType(nint form, nint annot);
+    [LibraryImport(Lib)] public static partial int FPDFAnnot_GetFormFieldFlags(nint form, nint annot);
+    [LibraryImport(Lib)] public static partial uint FPDFAnnot_GetFormFieldValue(nint form, nint annot, char* buffer, uint bufLen);
+    [LibraryImport(Lib)] public static partial int FPDFAnnot_IsChecked(nint form, nint annot);
+    [LibraryImport(Lib)] public static partial int FPDFAnnot_GetOptionCount(nint form, nint annot);
+    [LibraryImport(Lib)] public static partial int FPDFAnnot_IsOptionSelected(nint form, nint annot, int index);
+    [LibraryImport(Lib)] public static partial int FORM_SetFocusedAnnot(nint form, nint annot);
+    [LibraryImport(Lib)] public static partial int FORM_SetIndexSelected(nint form, nint page, int index, int selected);
+    [LibraryImport(Lib)] public static partial int FORM_OnLButtonDoubleClick(nint form, nint page, int modifier, double x, double y);
     [LibraryImport(Lib)] public static partial int FORM_OnKeyDown(nint form, nint page, int keyCode, int modifier);
     [LibraryImport(Lib)] public static partial int FORM_OnKeyUp(nint form, nint page, int keyCode, int modifier);
     [LibraryImport(Lib)] public static partial int FORM_OnChar(nint form, nint page, int ch, int modifier);

@@ -30,11 +30,29 @@ public sealed record PdfPageInfo(double Width, double Height, RectD Crop, int Ro
     public Affine UserToDisplay => PageTransforms.UserToDisplay(Crop, Rotation);
 }
 
+/// <summary>A fillable text field: its area in user space, and whether it takes more than one line.</summary>
+public sealed record PdfTextField(RectD Rect, bool IsMultiline)
+{
+    /// <summary>
+    /// Where to tell PDFium the pointer is while the user drags a selection. PDFium ignores a drag outside the field
+    /// (and on its border), so a selection dragged past the end of the text would stop short or come out empty; the
+    /// point is kept inside. In a one-line field only the horizontal position counts: PDFium reads a point above the
+    /// line, even inside the field, as the start of the text.
+    /// </summary>
+    public PointD Clamp(PointD p)
+    {
+        const double inset = 2;
+        double dx = Math.Min(inset, Rect.Width / 2), dy = Math.Min(inset, Rect.Height / 2);
+        return new PointD(Math.Clamp(p.X, Rect.X1 + dx, Rect.X2 - dx),
+            IsMultiline ? Math.Clamp(p.Y, Rect.Y1 + dy, Rect.Y2 - dy) : Rect.Center.Y);
+    }
+}
+
 public sealed record PdfOutlineItem(string Title, int PageIndex, IReadOnlyList<PdfOutlineItem> Children);
 
 public sealed record PdfSearchHit(int PageIndex, int CharStart, int CharCount, IReadOnlyList<RectD> Rects);
 
-public sealed unsafe class PdfDocument : IDisposable
+public sealed unsafe partial class PdfDocument : IDisposable
 {
     private static readonly ConcurrentDictionary<nint, PdfDocument> FormOwners = new();
 
@@ -162,6 +180,7 @@ public sealed unsafe class PdfDocument : IDisposable
             FPDF_ClosePage(p);
         }
         _pages.Clear();
+        _formStates.Clear(); // page numbers are about to change
     }
 
     /// <summary>Text pages cache the page's text layout; invalidate after content edits.</summary>
@@ -518,7 +537,7 @@ public sealed unsafe class PdfDocument : IDisposable
         // document would stay in every later save (and undo snapshot) even after its text box is gone. Text boxes in
         // installed fonts are therefore written into a throwaway copy, which takes the fonts with it.
         bool embedsFonts = markups != null && markups.Values.Any(items =>
-            items.Any(m => m is Markup.TextBoxMarkup t && Markup.TextFonts.Base14Name(t.Font) == null));
+            items.Any(m => m is Markup.TextBoxMarkup t && Markup.TextFonts.Base14Name(Markup.TextFonts.SavedFont(t.Font, t.Text)) == null));
         if (!embedsFonts)
         {
             SaveCore(output, markups, removeSecurity);
@@ -589,7 +608,7 @@ public sealed unsafe class PdfDocument : IDisposable
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     private static void OnChange(FPDF_FORMFILLINFO* self)
     {
-        if (FormOwners.TryGetValue((nint)self, out var doc)) doc.FormChanged?.Invoke();
+        if (FormOwners.TryGetValue((nint)self, out var doc)) doc.OnFormValueChanged();
     }
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
@@ -636,7 +655,11 @@ public sealed unsafe class PdfDocument : IDisposable
     public bool FormMouseDown(int index, PointD user, int modifiers)
     {
         if (_form == 0) return false;
-        lock (Pdfium.Lock) return FORM_OnLButtonDown(_form, GetPage(index), modifiers, user.X, user.Y) != 0;
+        lock (Pdfium.Lock)
+        {
+            TrackForm(index);
+            return FORM_OnLButtonDown(_form, GetPage(index), modifiers, user.X, user.Y) != 0;
+        }
     }
 
     public bool FormMouseUp(int index, PointD user, int modifiers)
@@ -651,17 +674,69 @@ public sealed unsafe class PdfDocument : IDisposable
         lock (Pdfium.Lock) return FORM_OnMouseMove(_form, GetPage(index), modifiers, user.X, user.Y) != 0;
     }
 
+    /// <summary>The text field under a point, or null when there is no field there or it is another kind of field.</summary>
+    public PdfTextField? FormTextFieldAt(int index, PointD user)
+    {
+        if (_form == 0) return null;
+        lock (Pdfium.Lock)
+        {
+            var point = new FS_POINTF { X = (float)user.X, Y = (float)user.Y };
+            var annot = FPDFAnnot_GetFormFieldAtPoint(_form, GetPage(index), &point);
+            if (annot == 0) return null;
+            try
+            {
+                FS_RECTF r;
+                if (FPDFAnnot_GetFormFieldType(_form, annot) != FPDF_FORMFIELD_TEXTFIELD || FPDFAnnot_GetRect(annot, &r) == 0) return null;
+                var rect = new RectD(Math.Min(r.Left, r.Right), Math.Min(r.Bottom, r.Top), Math.Max(r.Left, r.Right), Math.Max(r.Bottom, r.Top));
+                return new PdfTextField(rect, (FPDFAnnot_GetFormFieldFlags(_form, annot) & FPDF_FORMFLAG_TEXT_MULTILINE) != 0);
+            }
+            finally { FPDFPage_CloseAnnot(annot); }
+        }
+    }
+
+    /// <summary>
+    /// Presses the mouse button in a text field so that dragging selects text. PDFium only focuses a field when the
+    /// button comes up, and a drag that starts on an unfocused field selects nothing, so click first, then press.
+    /// </summary>
+    public void FormPressTextField(int index, PointD user, int modifiers)
+    {
+        FormMouseDown(index, user, modifiers);
+        FormMouseUp(index, user, modifiers);
+        FormMouseDown(index, user, modifiers);
+    }
+
+    /// <summary>Selects the text of the focused field, as PDFium does on a double-click.</summary>
+    public bool FormDoubleClick(int index, PointD user, int modifiers)
+    {
+        if (_form == 0) return false;
+        lock (Pdfium.Lock) return FORM_OnLButtonDoubleClick(_form, GetPage(index), modifiers, user.X, user.Y) != 0;
+    }
+
+    // Both virtual-key codes equal their control character (backspace and carriage return).
+    private const int VirtualKeyBack = 0x08, VirtualKeyReturn = 0x0D;
+
     /// <param name="virtualKey">Windows virtual-key code (PDFium uses the same values).</param>
     public bool FormKeyDown(int index, int virtualKey, int modifiers)
     {
         if (_form == 0) return false;
-        lock (Pdfium.Lock) return FORM_OnKeyDown(_form, GetPage(index), virtualKey, modifiers) != 0;
+        // PDFium edits text on Backspace and Enter only when they arrive as characters; as key presses it ignores them.
+        // PDFium also drops the character while Ctrl is held, so Ctrl+Backspace is sent without it.
+        if (virtualKey is VirtualKeyBack or VirtualKeyReturn) return FormChar(index, (char)virtualKey, modifiers & ~FWL_EVENTFLAG_ControlKey);
+        lock (Pdfium.Lock)
+        {
+            TrackForm(index);
+            return FORM_OnKeyDown(_form, GetPage(index), virtualKey, modifiers) != 0;
+        }
     }
 
     public bool FormChar(int index, char ch, int modifiers)
     {
         if (_form == 0) return false;
-        lock (Pdfium.Lock) return FORM_OnChar(_form, GetPage(index), ch, modifiers) != 0;
+        lock (Pdfium.Lock)
+        {
+            TrackForm(index);
+            return FORM_OnChar(_form, GetPage(index), ch, modifiers) != 0;
+        }
     }
 
     public void FormKillFocus()
@@ -687,7 +762,11 @@ public sealed unsafe class PdfDocument : IDisposable
     public void FormReplaceSelection(int index, string text)
     {
         if (_form == 0) return;
-        lock (Pdfium.Lock) FORM_ReplaceSelection(_form, GetPage(index), text);
+        lock (Pdfium.Lock)
+        {
+            TrackForm(index);
+            FORM_ReplaceSelection(_form, GetPage(index), text);
+        }
     }
 
     public void FormSelectAll(int index)

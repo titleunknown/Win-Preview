@@ -136,6 +136,19 @@ public static class TextFonts
         Courier => "Courier",
         _ => null,
     };
+
+    // The characters of the standard fonts' encoding (Windows-1252) that lie outside Latin-1.
+    private const string WinAnsiExtras = "€‚ƒ„…†‡ˆ‰Š‹ŒŽ‘’“”•–—˜™š›œžŸ";
+
+    /// <summary>
+    /// The font to write <paramref name="text"/> with in a saved PDF. The standard PDF fonts hold only Western
+    /// European characters; anything else (Polish ł, Greek, Cyrillic) would be saved as "ÿ". Such text is written
+    /// in the Windows font with the same character widths instead, which the saved file embeds.
+    /// </summary>
+    public static string SavedFont(string font, string text) =>
+        Base14Name(font) == null || text.All(c => c is < '\u007F' or >= '\u00A0' and <= '\u00FF' || WinAnsiExtras.Contains(c))
+            ? font
+            : font switch { Times => "Times New Roman", Courier => "Courier New", _ => "Arial" };
 }
 
 public sealed class TextBoxMarkup : MarkupItem

@@ -297,7 +297,11 @@ public sealed partial class DocumentView
         RedrawMarkups(page);
         RedrawAdorners();
 
-        box.LostFocus += (_, _) => CommitInlineEditor();
+        // The editor's own Cut/Copy/Paste menu takes the focus while it's open; that doesn't end the edit.
+        box.LostFocus += (_, _) =>
+        {
+            if (box.ContextFlyout?.IsOpen != true && box.SelectionFlyout?.IsOpen != true) CommitInlineEditor();
+        };
         box.KeyDown += (_, e) =>
         {
             if (e.Key == Windows.System.VirtualKey.Escape)
@@ -317,6 +321,7 @@ public sealed partial class DocumentView
     /// <summary>Finishes any in-place text edit, writing the result to the document.</summary>
     public void CommitInlineEditor()
     {
+        CloseNoteEditor();
         if (_editing is not { } ed || _session == null) return;
         _editing = null;
         var pv = ed.Page < _pages.Count ? _pages[ed.Page] : null;
@@ -364,9 +369,20 @@ public sealed partial class DocumentView
 
     // ---------------- Note editor ----------------
 
+    /// <summary>Saves and closes the open note popup; null when none is open.</summary>
+    private Action? _closeNoteEditor;
+
+    private void CloseNoteEditor()
+    {
+        var close = _closeNoteEditor;
+        _closeNoteEditor = null;
+        close?.Invoke();
+    }
+
     private void OpenNoteEditor(int page, NoteMarkup note)
     {
-        if (_session == null) return;
+        if (_session is not { } session) return;
+        CloseNoteEditor();
         var pv = _pages[page];
         var anchor = pv.MarkupLayer.Children.OfType<FrameworkElement>().FirstOrDefault(e => e.Tag is Guid g && g == note.Id);
         var box = new TextBox
@@ -377,11 +393,24 @@ public sealed partial class DocumentView
         box.Text = note.Text; // after AcceptsReturn, or all but the first line is dropped
         var flyout = new Flyout { Content = box, Placement = FlyoutPlacementMode.RightEdgeAlignedTop };
         flyout.Opened += (_, _) => box.Focus(FocusState.Programmatic);
+        // Writes to the document the note belongs to, even if the view has since moved to another tab.
+        bool saved = false;
+        void Save()
+        {
+            if (saved) return;
+            saved = true;
+            string text = box.Text.Replace("\r", "\n");
+            if (page < session.PageCount && session.FindMarkup(page, note.Id) is NoteMarkup n && n.Text != text)
+                session.EditMarkup(page, note.Id, m => ((NoteMarkup)m).Text = text, "Edit Note");
+        }
+        // The popup doesn't close for everything that reads the document (closing the window, for one), so
+        // CommitInlineEditor also saves it.
+        Action close = () => { Save(); flyout.Hide(); };
+        _closeNoteEditor = close;
         flyout.Closed += (_, _) =>
         {
-            string text = box.Text.Replace("\r", "\n");
-            if (_session?.FindMarkup(page, note.Id) is NoteMarkup n && n.Text != text)
-                _session.EditMarkup(page, note.Id, m => ((NoteMarkup)m).Text = text, "Edit Note");
+            Save();
+            if (_closeNoteEditor == close) _closeNoteEditor = null;
         };
         if (anchor != null) flyout.ShowAt(anchor);
         else flyout.ShowAt(pv, new FlyoutShowOptions { Position = pv.Mapping.ToDip(note.Rect.Center) });
