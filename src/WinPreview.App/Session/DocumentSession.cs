@@ -322,6 +322,31 @@ public sealed class DocumentSession : IDisposable
         CommitEdit(page, before, name);
     }
 
+    /// <summary>
+    /// Moves a markup to position <paramref name="index"/> in its page's drawing order (0 = bottom; later markups are
+    /// drawn over earlier ones, on screen and in saved files).
+    /// </summary>
+    public void ReorderMarkup(int page, Guid id, int index, string name)
+    {
+        int from = Pages[page].Markups.FindIndex(m => m.Id == id);
+        if (from < 0) return;
+        index = Math.Clamp(index, 0, Pages[page].Markups.Count - 1);
+        if (index == from) return;
+        Move(index);
+        Undo.Push(name, () => Move(from), () => Move(index));
+
+        void Move(int to)
+        {
+            var list = Pages[page].Markups;
+            int i = list.FindIndex(m => m.Id == id);
+            if (i < 0) return;
+            var item = list[i];
+            list.RemoveAt(i);
+            list.Insert(Math.Min(to, list.Count), item);
+            Changed(page);
+        }
+    }
+
     private void Replace(int page, MarkupItem item)
     {
         int i = Pages[page].Markups.FindIndex(m => m.Id == item.Id);
