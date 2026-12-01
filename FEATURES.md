@@ -37,6 +37,7 @@ Organized by the chapters of Apple's [Preview User Guide](https://support.apple.
 | Notes | ✅ | Sticky notes with a popup editor. |
 | Speech bubbles | ⬜ | |
 | Shapes: rectangle, oval, line, arrow | ✅ | Shift constrains. Border color, fill color and line width. |
+| Arrange markups (front / back) | ✅ | Right-click a markup → **Arrange**: Bring to Front, Bring Forward, Send Backward, Send to Back (Ctrl+Shift+], Ctrl+], Ctrl+[, Ctrl+Shift+[). Useful for putting new text over a white box that covers old text. Undoable. |
 | Star, polygon, speech bubble, loupe, mask | ⬜ | |
 | Sketch (shape recognition) and Draw | 🟡 | Freehand Draw is done; Sketch's shape recognition isn't. |
 | Text boxes | ✅ | Grows as you type. Any installed font (embedded in the saved PDF) or the PDF standard Helvetica, Times and Courier, with size and color. The font list has a search field and shows each name in its own font. |

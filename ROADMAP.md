@@ -2,6 +2,12 @@
 
 Planned work, roughly in priority order. [FEATURES.md](FEATURES.md) tracks parity with macOS Preview.
 
+## Released in v0.7.1
+
+- Arrange markups: Bring to Front, Bring Forward, Send Backward and Send to Back (right-click, or Ctrl+Shift+],
+  Ctrl+], Ctrl+[ and Ctrl+Shift+[), so text can go over a white box or pen stroke that covers old text
+- Fixes: Share works in the published app; after clicking a markup, Delete and the arrow keys reach it
+
 ## Released in v0.7
 
 - PDF form fixes: Backspace and Enter work; dragging and double-clicking select text; each form change is its own

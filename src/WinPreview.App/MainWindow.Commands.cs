@@ -577,6 +577,8 @@ public sealed partial class MainWindow
             Ctrl+Alt+2/3/4	Thumbnails / Contents / Highlights & Notes
             Ctrl+W	Close tab (or window)   Ctrl+Tab	Next tab (Shift: previous)
             F5	Slideshow                     Delete	Delete selected markup or pages
+            Ctrl+Shift+] / Ctrl+Shift+[	Bring markup to front / send to back
+            Ctrl+] / Ctrl+[	Bring markup forward / send backward
             Shift (while drawing)	Constrain shapes and lines
             """;
         await new ContentDialog
@@ -612,13 +614,6 @@ public sealed partial class MainWindow
 
     // ---------------- Share ----------------
 
-    [ComImport, Guid("3A3DCD6C-3EAB-43DC-BCDE-45671CE800C8"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-    private interface IDataTransferManagerInterop
-    {
-        nint GetForWindow(nint appWindow, in Guid riid);
-        void ShowShareUIForWindow(nint appWindow);
-    }
-
     private async Task ShareAsync()
     {
         if (_session == null) return;
@@ -634,10 +629,9 @@ public sealed partial class MainWindow
             await _session.ExportAsync(tmp);
             var file = await StorageFile.GetFileFromPathAsync(tmp);
 
-            var factory = WinRT.ActivationFactory.Get("Windows.ApplicationModel.DataTransfer.DataTransferManager");
-            var interop = (IDataTransferManagerInterop)Marshal.GetObjectForIUnknown(factory.ThisPtr);
-            var iid = new Guid("A5CAEE9B-8708-49D1-8D36-67D25A8DA00C"); // IDataTransferManager
-            var dtm = DataTransferManager.FromAbi(interop.GetForWindow(Hwnd, iid));
+            // The SDK projection's helper, not a [ComImport] interface: the published app is trimmed, which turns off
+            // .NET's built-in COM, so a hand-declared COM interface fails at run time there (but not in Debug).
+            var dtm = DataTransferManagerInterop.GetForWindow(Hwnd);
             void OnRequested(DataTransferManager s, DataRequestedEventArgs a)
             {
                 a.Request.Data.Properties.Title = Path.GetFileName(tmp);
@@ -645,7 +639,7 @@ public sealed partial class MainWindow
                 s.DataRequested -= OnRequested;
             }
             dtm.DataRequested += OnRequested;
-            interop.ShowShareUIForWindow(Hwnd);
+            DataTransferManagerInterop.ShowShareUIForWindow(Hwnd);
         }
         catch (Exception ex) { ShowError("Couldn't share", ex.Message); }
     }

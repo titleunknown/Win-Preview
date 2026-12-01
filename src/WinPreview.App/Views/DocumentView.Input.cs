@@ -16,6 +16,8 @@ namespace WinPreview.Views;
 
 public sealed partial class DocumentView
 {
+    public enum ArrangeMove { Front, Forward, Backward, Back }
+
     private enum DragKind { None, TextSelect, Move, Resize, Ink, Shape, RectSelect, Form, Alpha, CropMove, CropResize, Pan }
 
     // One pointer drag at a time: _drag says which kind (None = idle); the _drag* fields below are its data and are
@@ -77,6 +79,9 @@ public sealed partial class DocumentView
         var pt = e.GetCurrentPoint(pv);
         if (!pt.Properties.IsLeftButtonPressed) return;
         CommitInlineEditor();
+        // Pressing on the page doesn't move the keyboard focus by itself, so keys for what the press selects (Delete,
+        // the arrows, Ctrl+[ and Ctrl+]) would otherwise go to whatever was focused before, e.g. a toolbar button.
+        FocusSurface();
 
         int page = pv.Index;
         var map = pv.Mapping;
@@ -579,6 +584,19 @@ public sealed partial class DocumentView
                 menu.Items.Add(Item("Edit Note", "", () => OpenNoteEditor(pv.Index, nm)));
             if (hit is TextMarkup tm && tm.Text.Length > 0)
                 menu.Items.Add(Item("Copy Text", "", () => CopyText(tm.Text)));
+            var arrange = new MenuFlyoutSubItem { Text = "Arrange", Icon = new FontIcon { Glyph = "\uE8FD" } };
+            foreach (var (move, text, keys) in new[]
+            {
+                (ArrangeMove.Front, "Bring to Front", "Ctrl+Shift+]"), (ArrangeMove.Forward, "Bring Forward", "Ctrl+]"),
+                (ArrangeMove.Backward, "Send Backward", "Ctrl+["), (ArrangeMove.Back, "Send to Back", "Ctrl+Shift+["),
+            })
+            {
+                var item = Item(text, "", () => Arrange(move));
+                item.KeyboardAcceleratorTextOverride = keys;
+                item.IsEnabled = CanArrange(move);
+                arrange.Items.Add(item);
+            }
+            menu.Items.Add(arrange);
             menu.Items.Add(Item("Delete", "", DeleteSelection));
             menu.Items.Add(new MenuFlyoutSeparator());
         }
@@ -609,6 +627,43 @@ public sealed partial class DocumentView
     // ---------------- Commands ----------------
 
     public bool HasSelection => _selected != null || _textSel != null;
+
+    /// <summary>Where <see cref="Arrange"/> would move the selected markup in its page's drawing order, or -1 for nowhere.</summary>
+    private int ArrangeTarget(ArrangeMove move)
+    {
+        if (_session == null || _selected is not { } s) return -1;
+        var list = _session.Pages[s.Page].Markups;
+        int i = list.FindIndex(m => m.Id == s.Id);
+        if (i < 0) return -1;
+        var bounds = list[i].Bounds;
+        // Forward and backward step past the next markup that overlaps this one; one that doesn't overlap makes no
+        // visible difference, so stepping past it alone would look like nothing happened.
+        int target = move switch
+        {
+            ArrangeMove.Front => list.Count - 1,
+            ArrangeMove.Back => 0,
+            ArrangeMove.Forward => Enumerable.Range(i + 1, list.Count - i - 1).FirstOrDefault(j => list[j].Bounds.Intersects(bounds), list.Count - 1),
+            _ => Enumerable.Range(0, i).Reverse().FirstOrDefault(j => list[j].Bounds.Intersects(bounds), 0),
+        };
+        return target == i ? -1 : target;
+    }
+
+    public bool CanArrange(ArrangeMove move) => ArrangeTarget(move) >= 0;
+
+    /// <summary>Moves the selected markup up or down the page's drawing order (with undo).</summary>
+    public void Arrange(ArrangeMove move)
+    {
+        int target = ArrangeTarget(move);
+        if (target < 0 || _selected is not { } s) return;
+        _session!.ReorderMarkup(s.Page, s.Id, target, move switch
+        {
+            ArrangeMove.Front => "Bring to Front",
+            ArrangeMove.Forward => "Bring Forward",
+            ArrangeMove.Backward => "Send Backward",
+            _ => "Send to Back",
+        });
+        RedrawAdorners();
+    }
 
     public void DeleteSelection()
     {
@@ -751,6 +806,14 @@ public sealed partial class DocumentView
                 CropRequested?.Invoke(false);
                 e.Handled = true;
                 break;
+            // Ctrl+] / Ctrl+[ step the selected markup forward / backward; with Shift, all the way to the front / back.
+            case (VirtualKey)221 or (VirtualKey)219 when _selected != null && ctrl:
+            {
+                bool up = e.Key == (VirtualKey)221, all = IsDown(VirtualKey.Shift);
+                Arrange(up ? all ? ArrangeMove.Front : ArrangeMove.Forward : all ? ArrangeMove.Back : ArrangeMove.Backward);
+                e.Handled = true;
+                break;
+            }
             case VirtualKey.Delete or VirtualKey.Back when _selected != null:
                 DeleteSelection();
                 e.Handled = true;
